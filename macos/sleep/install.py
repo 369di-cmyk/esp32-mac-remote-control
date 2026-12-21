@@ -83,7 +83,7 @@ def user_install(app):
     (home / 'Library/Logs').mkdir(parents=True, exist_ok=True)
     agent = agents / (AGENT + '.plist')
     write(agent, plistlib.dumps({
-        'Label': AGENT, 'RunAtLoad': True, 'KeepAlive': {'SuccessfulExit': False},
+        'Label': AGENT, 'RunAtLoad': True, 'KeepAlive': True, 'ThrottleInterval': 5,
         'ProcessType': 'Interactive',
         'ProgramArguments': [str(destination / 'Contents/MacOS/MacSleepSync')],
         'StandardOutPath': '/dev/null',

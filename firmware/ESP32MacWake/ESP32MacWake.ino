@@ -9,14 +9,25 @@
 #include <BLEHIDDevice.h>
 #include <BLESecurity.h>
 #include <esp32-hal-bt.h>
+#include <esp_coexist.h>
 
 WebServer web(80);
 Preferences prefs;
+BLEServer *bleServer = nullptr;
 BLEHIDDevice *hid;
 BLECharacteristic *keyboard;
 volatile bool connected = false, encrypted = false, advertiseAgain = false;
-bool setupMode = false, armed = false;
+volatile bool pendingConnParamUpdate = false, hasPeerBda = false;
+volatile uint32_t connParamUpdateAt = 0, bleDisconnects = 0;
+#if defined(CONFIG_BLUEDROID_ENABLED)
+esp_bd_addr_t peerBda = {};
+#elif defined(CONFIG_NIMBLE_ENABLED)
+volatile uint16_t peerConnHandle = 0;
+#endif
+bool setupMode = false, apActive = false, mdnsStarted = false, armed = false;
 uint32_t due = 0, attempts = 0, sent = 0;
+uint32_t lastWifiAttemptMs = 0, wifiDisconnectedSinceMs = 0;
+String savedSsid, savedPassword;
 String accessKey, result = "尚未测试";
 
 // Standard eight-byte keyboard report, report ID stored in GATT descriptor.
@@ -32,18 +43,39 @@ uint8_t reportMap[] = {
 };
 class ConnectionCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *) override {
-    connected = true; encrypted = false;
+    connected = true; encrypted = false; advertiseAgain = false;
+    pendingConnParamUpdate = false;
+    BLEDevice::getAdvertising()->stop();
     Serial.printf("BLE_CONNECTED ms=%lu\n", millis());
   }
+#if defined(CONFIG_BLUEDROID_ENABLED)
+  void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override {
+    memcpy(peerBda, param->connect.remote_bda, sizeof(esp_bd_addr_t));
+    hasPeerBda = true;
+  }
+#elif defined(CONFIG_NIMBLE_ENABLED)
+  void onConnect(BLEServer *, ble_gap_conn_desc *desc) override {
+    peerConnHandle = desc->conn_handle;
+    hasPeerBda = true;
+  }
+#endif
   void onDisconnect(BLEServer *) override {
-    connected = encrypted = false; advertiseAgain = true;
-    Serial.printf("BLE_DISCONNECTED ms=%lu\n", millis());
+    connected = encrypted = false;
+    pendingConnParamUpdate = false;
+    hasPeerBda = false;
+    bleDisconnects++;
+    advertiseAgain = true;
+    Serial.printf("BLE_DISCONNECTED ms=%lu count=%lu\n", millis(), (unsigned long)bleDisconnects);
   }
 };
 class SecurityCallbacks : public BLESecurityCallbacks {
   bool onSecurityRequest() override { return true; }
   void onAuthenticationComplete(esp_ble_auth_cmpl_t auth) override {
     encrypted = auth.success;
+    if (auth.success) {
+      pendingConnParamUpdate = true;
+      connParamUpdateAt = millis() + 2500;
+    }
     Serial.printf("BLE_AUTH success=%d ms=%lu\n", auth.success, millis());
   }
 };
@@ -51,12 +83,13 @@ void startKeyboard() {
   // This accessory only uses BLE. Keep Classic Bluetooth RAM available for TLS.
   btMemRelease(BT_MODE_CLASSIC_BT);
   BLEDevice::init("CAM Mac Wake");
+  esp_coex_preference_set(ESP_COEX_PREFER_BT);
   BLESecurity::setCapability(ESP_IO_CAP_NONE);
   BLESecurity::setAuthenticationMode(true, false, true);
   BLEDevice::setSecurityCallbacks(new SecurityCallbacks());
-  BLEServer *server = BLEDevice::createServer();
-  server->setCallbacks(new ConnectionCallbacks());
-  hid = new BLEHIDDevice(server);
+  bleServer = BLEDevice::createServer();
+  bleServer->setCallbacks(new ConnectionCallbacks());
+  hid = new BLEHIDDevice(bleServer);
   hid->manufacturer()->setValue("ESP32 Mac Remote Control");
   hid->pnp(0x01, 0xFFFF, 0x0001, 0x0100);
   hid->hidInfo(0, 0x03); // Remote Wake + Normally Connectable.
@@ -71,7 +104,7 @@ void startKeyboard() {
   ad->setAppearance(HID_KEYBOARD);
   ad->addServiceUUID(hid->hidService()->getUUID());
   ad->setScanResponse(true);
-  ad->setMinPreferred(0x06); ad->setMaxPreferred(0x12);
+  ad->setMinPreferred(0x18); ad->setMaxPreferred(0x30);
   BLEDevice::startAdvertising();
   Serial.println("BLE_READY: CAM Mac Wake");
 }
@@ -88,6 +121,8 @@ String statusJson() {
   return String("{\"connected\":") + (connected?"true":"false") +
     ",\"encrypted\":" + (encrypted?"true":"false") +
     ",\"subscribed\":" + (subscribed()?"true":"false") +
+    ",\"wifi_connected\":" + (WiFi.status()==WL_CONNECTED?"true":"false") +
+    ",\"ble_disconnects\":" + String((unsigned long)bleDisconnects) +
     ",\"armed\":" + (armed?"true":"false") +
     ",\"remaining\":" + remaining + ",\"attempts\":" + attempts +
     ",\"reports_sent\":" + sent + ",\"uptime_ms\":" + millis() +
@@ -99,6 +134,43 @@ void armWake(uint32_t seconds) {
   Serial.printf("WAKE_ARMED delay_s=%lu due_ms=%lu\n", seconds, due);
 }
 #include "cloud_remote.h"
+
+void startSetupAp(bool keepSta) {
+  WiFi.mode(keepSta ? WIFI_AP_STA : WIFI_AP);
+  WiFi.setSleep(true);
+  WiFi.softAP("ESP32-Remote-Setup", accessKey.c_str());
+  apActive = true;
+  setupMode = true;
+  Serial.println("SETUP_AP: ESP32-Remote-Setup");
+}
+
+void maintainWiFi() {
+  if (savedSsid.isEmpty()) return;
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiDisconnectedSinceMs = 0;
+    if (apActive || setupMode) {
+      setupMode = false;
+      apActive = false;
+      WiFi.softAPdisconnect(true);
+      WiFi.mode(WIFI_STA);
+      WiFi.setSleep(true);
+      WiFi.setAutoReconnect(true);
+    }
+    if (!mdnsStarted) mdnsStarted = MDNS.begin("esp32-remote-control");
+    return;
+  }
+  if (wifiDisconnectedSinceMs == 0) wifiDisconnectedSinceMs = millis();
+  if (apActive && WiFi.softAPgetStationNum() > 0) {
+    lastWifiAttemptMs = millis();
+    return;
+  }
+  if (uint32_t(millis() - lastWifiAttemptMs) >= 30000) {
+    lastWifiAttemptMs = millis();
+    if (!apActive && uint32_t(millis() - wifiDisconnectedSinceMs) >= 60000) startSetupAp(true);
+    WiFi.disconnect(false, false);
+    WiFi.begin(savedSsid.c_str(), savedPassword.c_str());
+  }
+}
 
 void setup() {
   pinMode(4, OUTPUT); digitalWrite(4, LOW); // Keep the ESP32-CAM flash LED off.
@@ -114,23 +186,31 @@ void setup() {
     prefs.putString("key", accessKey);
   }
   startKeyboard();
-  WiFi.mode(WIFI_STA);
-  WiFi.setHostname("esp32-remote-control");
-  String ssid = prefs.getString("ssid", ""), password = prefs.getString("password", "");
-  if (!ssid.isEmpty()) {
-    WiFi.begin(ssid.c_str(), password.c_str());
-    uint32_t started = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - started < 20000) delay(100);
-  }
-  if (WiFi.status() != WL_CONNECTED) {
-    setupMode = true;
-    WiFi.mode(WIFI_AP);
-    WiFi.softAP("ESP32-Remote-Setup", accessKey.c_str());
-    Serial.println("SETUP_AP: ESP32-Remote-Setup");
-  } else {
+  savedSsid = prefs.getString("ssid", "");
+  savedPassword = prefs.getString("password", "");
+  if (!savedSsid.isEmpty()) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(true);
+    WiFi.setHostname("esp32-remote-control");
     WiFi.setAutoReconnect(true);
-    MDNS.begin("esp32-remote-control");
+    WiFi.begin(savedSsid.c_str(), savedPassword.c_str());
+    lastWifiAttemptMs = millis();
+    uint32_t started = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - started < 15000) delay(100);
+    if (WiFi.status() == WL_CONNECTED) {
+      setupMode = false;
+      apActive = false;
+      mdnsStarted = MDNS.begin("esp32-remote-control");
+    } else {
+      wifiDisconnectedSinceMs = millis();
+      startSetupAp(true);
+      WiFi.begin(savedSsid.c_str(), savedPassword.c_str());
+      lastWifiAttemptMs = millis();
+    }
+  } else {
+    startSetupAp(false);
   }
+  esp_coex_preference_set(ESP_COEX_PREFER_BT);
   // Local USB console only. Never upload provisioning logs or flash backups.
   Serial.printf("LOCAL_URL: http://%s/\n",
     (setupMode ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str());
@@ -206,7 +286,20 @@ void setup() {
 
 void loop() {
   web.handleClient();
-  if (advertiseAgain) { advertiseAgain = false; BLEDevice::startAdvertising(); }
+  maintainWiFi();
+  if (advertiseAgain && !connected) { advertiseAgain = false; BLEDevice::startAdvertising(); }
+  if (pendingConnParamUpdate && connected && encrypted && int32_t(millis() - connParamUpdateAt) >= 0) {
+    pendingConnParamUpdate = false;
+    if (bleServer && hasPeerBda) {
+#if defined(CONFIG_BLUEDROID_ENABLED)
+      esp_bd_addr_t bda;
+      memcpy(bda, (const void *)peerBda, sizeof(esp_bd_addr_t));
+      bleServer->requestConnParams(bda, 0x18, 0x30, 4, 600);
+#elif defined(CONFIG_NIMBLE_ENABLED)
+      bleServer->requestConnParams(peerConnHandle, 0x18, 0x30, 4, 600);
+#endif
+    }
+  }
   static String line;
   while (Serial.available()) {
     char c = Serial.read();

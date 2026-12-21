@@ -2,9 +2,9 @@
 
 ## 工作方式 / How it works
 
-手机通过 HTTPS 向自己的 Cloudflare Worker 提交唤醒请求；ESP32 每约 3 秒轮询一次，再向已配对的 Mac 发送一次蓝牙键盘 Shift 按下与松开。ESP32 需要独立持续供电、互联网连接和 Mac 附近的蓝牙覆盖。Mac 不需要与 ESP32 连接同一个 Wi-Fi，也不用为此修改 Mac 网络。
+手机通过 HTTPS 向自己的 Cloudflare Worker 提交唤醒请求；ESP32 每约 5 秒轮询一次，再向已配对的 Mac 发送一次蓝牙键盘 Shift 按下与松开。固件启用蓝牙射频共存优先并在加密连接后放宽空闲 BLE 连接参数，避免 Wi-Fi 轮询引发蓝牙闪断重连而重置 macOS 空闲睡眠计时；若开机时路由器尚未就绪或中途断网，已保存 Wi-Fi 的设备会在后台自动重连。ESP32 需要独立持续供电、互联网连接和 Mac 附近的蓝牙覆盖。Mac 不需要与 ESP32 连接同一个 Wi-Fi，也不用为此修改 Mac 网络。
 
-The phone submits an HTTPS wake request to your Cloudflare Worker. The ESP32 polls about every 3 seconds, then sends one Shift press and release to its paired Mac over Bluetooth. The ESP32 needs continuous power, internet access, and Bluetooth range to the Mac. The Mac does not need to share the ESP32's Wi-Fi network or change its network settings.
+The phone submits an HTTPS wake request to your Cloudflare Worker. The ESP32 polls about every 5 seconds, then sends one Shift press and release to its paired Mac over Bluetooth. Firmware enables Bluetooth RF coexistence priority and relaxes idle BLE connection parameters after encryption so Wi-Fi polling does not trigger BLE reconnects that reset macOS idle-sleep timers; when Wi-Fi credentials are saved, it also reconnects automatically in the background if the router starts late or drops offline. The ESP32 needs continuous power, internet access, and Bluetooth range to the Mac. The Mac does not need to share the ESP32's Wi-Fi network or change its network settings.
 
 固件只有唤醒能力，不接收、保存或输入 Mac 登录密码；锁屏检查及自动输入由本机助手完成。这里的“唤醒”指睡眠恢复，不是断电开机，也不能代替重启后的 FileVault 首次解锁。
 
@@ -37,9 +37,9 @@ arduino-cli board list
 arduino-cli upload --fqbn esp32:esp32:esp32cam --port /dev/cu.YOUR_SERIAL_PORT --input-dir build/firmware firmware/ESP32MacWake
 ```
 
-带 IO0/RST 的下载底板若不能自动进入下载模式，可按住 IO0 再接电，约 3 秒后松开，上传完成后正常断电再接电（不按 IO0）。优先使用可靠电源及数据线。串口不稳定时降低上传速率，并核对底板接线；反复失败时不要盲目擦除原固件。
+带 IO0/RST 的下载底板若不能自动进入下载模式，可按住 IO0 再接电，约 3 秒后松开，上传完成后正常断电再接电（不按 IO0）。部分 Type-C 下载底板未焊接 CC 下拉电阻，使用双头 Type-C 快充头可能无 5V 输出，日常独立供电建议使用 USB-A 口 5V 充电头配 A 转 C（或 Micro-USB）数据线。串口不稳定时降低上传速率，并核对底板接线；反复失败时不要盲目擦除原固件。
 
-If an IO0/RST programming board cannot enter download mode automatically, hold IO0 while connecting USB, release after about 3 seconds, upload, then reconnect normally without pressing IO0. Use a reliable power supply and data cable. For unstable transfers, reduce upload speed and check the board wiring; do not erase existing firmware blindly after repeated failures.
+If an IO0/RST programming board cannot enter download mode automatically, hold IO0 while connecting USB, release after about 3 seconds, upload, then reconnect normally without pressing IO0. Some Type-C programming boards omit CC pull-down resistors and receive 0 V from USB-C PD chargers with C-to-C cables; use a standard 5 V USB-A adapter with a USB-A-to-C (or Micro-USB) cable for standalone power. For unstable transfers, reduce upload speed and check the board wiring; do not erase existing firmware blindly after repeated failures.
 
 ## 自己部署中转 / Deploy your own relay
 

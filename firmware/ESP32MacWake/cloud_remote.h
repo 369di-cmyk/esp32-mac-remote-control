@@ -54,9 +54,14 @@ void cloudSetup() {
   });
 }
 void cloudPoll() {
-  if(setupMode||WiFi.status()!=WL_CONNECTED||cloudOrigin.isEmpty()||cloudKey.length()!=64)return;
+  if(WiFi.status()!=WL_CONNECTED){
+    if(cloudHTTPReady){cloudHTTP.end();cloudHTTPReady=false;}
+    if(!cloudOrigin.isEmpty())cloudMessage=setupMode?"等待家里 Wi-Fi 恢复（后台重连中）":"Wi-Fi 已断开，正在自动重连";
+    return;
+  }
+  if(cloudOrigin.isEmpty()||cloudKey.length()!=64)return;
   if(int32_t(millis()-nextCloudPoll)<0)return;
-  nextCloudPoll=millis()+3000;
+  nextCloudPoll=millis()+5000;
   if(time(nullptr)<1704067200){cloudMessage="等待网络校时";return;}
   if(!cloudHTTPReady){
     cloudHTTPReady=cloudHTTP.begin(cloudTLS,cloudOrigin+"/v1/device/poll");
