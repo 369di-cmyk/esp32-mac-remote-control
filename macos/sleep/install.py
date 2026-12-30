@@ -61,7 +61,7 @@ def system_install(username):
     print('System receiver installed. Continue the normal-user stage. / 系统接收器已安装，请继续普通用户步骤。')
 
 
-def user_install(app):
+def user_install(app, replace=False):
     if os.geteuid() == 0:
         raise SystemExit('Run the app installation without sudo.')
     if not (app / 'Contents/MacOS/MacSleepSync').is_file():
@@ -70,8 +70,13 @@ def user_install(app):
     applications = home / 'Applications'
     applications.mkdir(exist_ok=True)
     destination = applications / 'Mac Sleep Sync.app'
+    domain = 'gui/' + str(os.getuid())
     if destination.exists():
-        raise SystemExit('App already exists. Quit it and move it aside before reinstalling: ' + str(destination))
+        if not replace:
+            raise SystemExit('App already exists. Add --replace to update it. / 应用已存在，更新请加 --replace：' + str(destination))
+        # Stop the login agent first; KeepAlive would restart the old copy while it is being replaced.
+        run('/bin/launchctl', 'bootout', domain + '/' + AGENT, check=False)
+        shutil.rmtree(destination)
     shutil.copytree(app, destination)
     local = home / 'Library/Application Support/MacSleepControl'
     local.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -89,7 +94,6 @@ def user_install(app):
         'StandardOutPath': '/dev/null',
         'StandardErrorPath': str(home / 'Library/Logs' / (AGENT + '.log')),
     }))
-    domain = 'gui/' + str(os.getuid())
     run('/bin/launchctl', 'bootout', domain + '/' + AGENT, check=False)
     run('/bin/launchctl', 'bootstrap', domain, str(agent))
     print('Choose the dedicated MacSleepControl folder in the app. / 请在应用中选择专用 MacSleepControl 文件夹。')
@@ -99,11 +103,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--system', metavar='LOCAL_USERNAME', help='Install the root sleep receiver for this account (requires sudo).')
     parser.add_argument('--app', type=Path, default=ROOT / 'generated/apps/Mac Sleep Sync.app')
+    parser.add_argument('--replace', action='store_true', help='Update an app that is already installed.')
     args = parser.parse_args()
     if args.system:
         system_install(args.system)
     else:
-        user_install(args.app)
+        user_install(args.app, args.replace)
 
 
 if __name__ == '__main__':

@@ -15,12 +15,12 @@ python3 scripts/configure.py  # skip if .local/shortcuts.json already exists
 python3 macos/unlock/install.py --config .local/shortcuts.json
 ```
 
-安装器将公开版应用放在 `~/Applications/Mac Wake Unlock.app`，并添加当前用户的登录启动项。它不读取旧助手的密码、令牌或配置。安装后点击菜单栏的 `⌑` 图标打开设置。 / The installer places the public-project app in `~/Applications/Mac Wake Unlock.app` and registers a per-user login agent. It does not read an older helper’s password, token, or configuration. Open settings from the `⌑` menu-bar icon after installation.
+安装器将公开版应用放在 `~/Applications/Mac Wake Unlock.app`，并添加当前用户的登录启动项。它不读取旧助手的密码、令牌或配置。安装后点击菜单栏的锁形图标，选择“设置…”。图标为开锁表示已启用，带斜线表示已停用，三角形表示设置未完成。 / The installer places the public-project app in `~/Applications/Mac Wake Unlock.app` and registers a per-user login agent. It does not read an older helper’s password, token, or configuration. After installation, choose “设置…” (Settings) from the lock icon in the menu bar. An open lock means enabled, a slashed lock means off, and a triangle means setup is incomplete.
 
-1. 点击“授权辅助功能”，在系统设置中允许 **Mac Wake Unlock**。 / Click “授权辅助功能” (Authorize Accessibility), then allow **Mac Wake Unlock** in System Settings.
-2. 点击“连接 iCloud 文件夹”，选择 iCloud Drive → Shortcuts → `MacSleepControl`。与手机使用同一个 Apple 账号，先按快捷指令教程创建该文件夹。 / Click “连接 iCloud 文件夹” (Connect iCloud folder), selecting iCloud Drive → Shortcuts → `MacSleepControl`. Use the same Apple account as the phone and create the folder as described in the Shortcuts guide.
-3. 在两个密码框中填写本机登录密码，点击“保存密码并启用”。密码不要放入配置 JSON、终端、聊天或 GitHub。 / Enter the Mac login password twice and click “保存密码并启用” (Save password and enable). Never put the password in a configuration JSON, terminal, chat, or GitHub.
-4. 如果系统询问钥匙串访问，请核对应用与记录，在 Mac 上完成授权。后续可用“启用已保存密码”。 / If macOS asks for Keychain access, verify the app and item locally. Later, use “启用已保存密码” (Enable saved password).
+1. 在“辅助功能权限”一行点击“授权…”，在系统设置中允许 **Mac Wake Unlock**；授权后该行自动变为绿色。 / In the “辅助功能权限” (Accessibility) row, click “授权…” (Authorize) and allow **Mac Wake Unlock** in System Settings. The row turns green once permission is granted.
+2. 在“iCloud 文件夹”一行点击“选择文件夹…”，选择 iCloud Drive → Shortcuts → `MacSleepControl`。与手机使用同一个 Apple 账号，先按快捷指令教程创建该文件夹。 / In the iCloud folder row, click “选择文件夹…” (Choose folder), selecting iCloud Drive → Shortcuts → `MacSleepControl`. Use the same Apple account as the phone and create the folder as described in the Shortcuts guide.
+3. 在两个密码框中填写本机登录密码，点击“保存并启用”。密码不要放入配置 JSON、终端、聊天或 GitHub。 / Enter the Mac login password twice and click “保存并启用” (Save and enable). Never put the password in a configuration JSON, terminal, chat, or GitHub.
+4. 如果系统询问钥匙串访问，请核对应用与记录，在 Mac 上完成授权。后续在“自动解锁”一行点击“启用”即可，无需重填密码。 / If macOS asks for Keychain access, verify the app and item locally. Later, click “启用” (Enable) in the “自动解锁” (Automatic unlock) row; the password does not need to be entered again.
 5. 保持 Caps Lock 关闭，首次测试使用 ABC / 美国英语输入法。先验证真正的密码锁屏界面，再测试系统睡眠。 / Keep Caps Lock off and use ABC / U.S. input for the first test. Verify a real password lock screen before testing system sleep.
 
 “兼容新版系统密码界面”默认关闭，仅适用于被校验的 Apple Platform SSO 系统界面。普通 loginwindow 无需启用。若无法确定目标，助手停止，不会向任意前台应用输入密码。 / The newer-system-password-screen option is off by default and applies only to a verified Apple Platform SSO system target. Ordinary loginwindow does not require it. When the target cannot be verified, the helper stops instead of typing into an arbitrary foreground app.
@@ -41,4 +41,4 @@ python3 macos/unlock/install.py --config .local/shortcuts.json
 
 更新前退出旧公开版助手，保留原 `.local/shortcuts.json`，重新构建后使用安装器的 `--replace`。不要同时运行多个版本的自动解锁助手。 / Before updating, quit the previous public-project helper, preserve `.local/shortcuts.json`, rebuild, then use the installer’s `--replace` option. Do not run multiple automatic-unlock helpers together.
 
-菜单中的“暂停并取消本次解锁”会停用后续请求；“删除密码并停用”还会移除本应用的钥匙串记录。 / “暂停并取消本次解锁” pauses future requests and cancels the current attempt. “删除密码并停用” also deletes this app’s Keychain item.
+菜单中的“暂停并取消本次解锁”会停用后续请求；设置窗口的“删除密码…”确认后还会移除本应用的钥匙串记录。退出应用同样会停用自动解锁。 / “暂停并取消本次解锁” pauses future requests and cancels the current attempt. “删除密码…” (Delete password) in the settings window also deletes this app’s Keychain item after confirmation. Quitting the app disables automatic unlock as well.

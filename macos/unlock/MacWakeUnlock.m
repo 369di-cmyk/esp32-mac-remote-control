@@ -6,6 +6,7 @@
 #import <sys/file.h>
 #import <unistd.h>
 #import "LocalUnlock.h"
+#import "../common/SetupWindow.h"
 
 static NSString *Service=@"io.github.esp32macremote.unlock.password";
 static NSString *Base(void){return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/ESP32MacRemoteUnlock"];}
@@ -31,6 +32,7 @@ static void WriteJSON(NSString*name,NSDictionary*d){NSString*p=[Base()stringByAp
 
 @interface UnlockApp:NSObject<NSApplicationDelegate>
 @property NSWindow*window;@property NSTextField*status;@property NSSecureTextField*password;@property NSSecureTextField*confirm;@property NSButton*sso;
+@property SetupRow*accessRow;@property SetupRow*folderRow;@property SetupRow*passwordRow;@property SetupRow*enabledRow;@property NSButton*removeButton;@property NSButton*toggleButton;@property NSMenuItem*summaryItem;@property NSMenuItem*pauseItem;
 @property NSStatusItem*item;@property NSString*requestToken;@property NSURL*cloud;@property BOOL scoped;@property BOOL busy;@property (atomic) BOOL cancelled;@property (atomic) BOOL sleeping;@property double deadline;@property NSDate*issued;
 @end
 @implementation UnlockApp
@@ -39,47 +41,97 @@ static void WriteJSON(NSString*name,NSDictionary*d){NSString*p=[Base()stringByAp
  NSArray*args=NSProcessInfo.processInfo.arguments;
  if([args containsObject:@"--diagnostic"]){NSMutableDictionary*d=[LULocalDiagnostic(YES) mutableCopy];d[@"timestamp"]=Now();d[@"run_id"]=NSUUID.UUID.UUIDString;d[@"mode"]=@"read_only_no_credentials_no_input";WriteJSON(@"local-diagnostic.json",d);[NSApp terminate:nil];return;}
  NSData*d=ReadSmall([Base()stringByAppendingPathComponent:@"config.json"],2048);NSDictionary*c=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;self.requestToken=[c isKindOfClass:NSDictionary.class]&&[c[@"request_token"] isKindOfClass:NSString.class]?c[@"request_token"]:nil;
- self.item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.item.button.title=@"⌑";self.item.button.toolTip=@"Mac 唤醒并解锁";
- NSMenu*m=[NSMenu new];for(NSArray*a in @[@[@"设置 / 本地填写密码",NSStringFromSelector(@selector(show:))],@[@"暂停并取消本次解锁",NSStringFromSelector(@selector(pause:))],@[@"退出",NSStringFromSelector(@selector(quit:))]]){NSMenuItem*i=[m addItemWithTitle:a[0] action:NSSelectorFromString(a[1]) keyEquivalent:@""];i.target=self;}self.item.menu=m;
+ [self buildMenu];
  [self build];NSData*b=[NSUserDefaults.standardUserDefaults dataForKey:@"CloudBookmark"];if(b){BOOL stale=NO;NSURL*u=[NSURL URLByResolvingBookmarkData:b options:NSURLBookmarkResolutionWithSecurityScope|NSURLBookmarkResolutionWithoutUI relativeToURL:nil bookmarkDataIsStale:&stale error:nil];if([u.path isEqualToString:[self cloudPath]]){self.cloud=u;self.scoped=[u startAccessingSecurityScopedResource];}}
+ [self refresh];
  NSNotificationCenter*nc=NSWorkspace.sharedWorkspace.notificationCenter;
  [nc addObserver:self selector:@selector(willSleep:) name:NSWorkspaceWillSleepNotification object:nil];[nc addObserver:self selector:@selector(didWake:) name:NSWorkspaceDidWakeNotification object:nil];
  [NSUserDefaults.standardUserDefaults setBool:PasswordPresent() forKey:@"KeychainReady"];
  if([args containsObject:@"--enable"])[self enable:nil];
  [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
- [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*t){NSMutableDictionary*d=[LULocalDiagnostic(YES)mutableCopy];d[@"timestamp"]=Now();d[@"enabled"]=@([NSUserDefaults.standardUserDefaults boolForKey:@"Enabled"]);d[@"busy"]=@(self.busy);d[@"keychain_item_present"]=@([NSUserDefaults.standardUserDefaults boolForKey:@"KeychainReady"]);WriteJSON(@"local-state.json",d);}];
+ [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*t){NSMutableDictionary*d=[LULocalDiagnostic(YES)mutableCopy];d[@"timestamp"]=Now();d[@"enabled"]=@([NSUserDefaults.standardUserDefaults boolForKey:@"Enabled"]);d[@"busy"]=@(self.busy);d[@"keychain_item_present"]=@([NSUserDefaults.standardUserDefaults boolForKey:@"KeychainReady"]);WriteJSON(@"local-state.json",d);[self refresh];}];
  if(![args containsObject:@"--background"])[self show:nil];Trace(@"helper_started_local_only");
 }
 - (NSString*)cloudPath{return [NSHomeDirectory()stringByAppendingPathComponent:@"Library/Mobile Documents/iCloud~is~workflow~my~workflows/Documents/MacSleepControl"];}
-- (void)build{
- self.window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,640,485) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];self.window.title=@"Mac 唤醒并解锁 — 本地设置";self.window.releasedWhenClosed=NO;
- NSTextField*t=[NSTextField wrappingLabelWithString:@"ESP32 只负责蓝牙唤醒，密码只保存在本机钥匙串。\nMac 检查锁屏和系统登录进程，再在本机定向输入；网络设置不变。\n基于 BLEUnlock 的 macOS 27 修复分支，仅处理一次性请求。"];
- t.frame=NSMakeRect(22,382,596,76);[self.window.contentView addSubview:t];
- for(int i=0;i<2;i++){NSTextField*l=[NSTextField labelWithString:i?@"再输入一次":@"Mac 登录密码"];l.frame=NSMakeRect(22,343-i*39,120,24);[self.window.contentView addSubview:l];NSSecureTextField*f=[[NSSecureTextField alloc]initWithFrame:NSMakeRect(150,341-i*39,465,28)];f.placeholderString=@"已有密码可直接启用，无需重复填写";[self.window.contentView addSubview:f];if(i)self.confirm=f;else self.password=f;}
- NSArray*buttons=@[@[@"授权辅助功能",NSStringFromSelector(@selector(permission:))],@[@"连接 iCloud 文件夹",NSStringFromSelector(@selector(connect:))],@[@"启用已保存密码",NSStringFromSelector(@selector(enable:))],@[@"保存密码并启用",NSStringFromSelector(@selector(save:))],@[@"删除密码并停用",NSStringFromSelector(@selector(remove:))],@[@"检查状态（不输入）",NSStringFromSelector(@selector(check:))]];
- for(int i=0;i<6;i++){NSButton*b=[NSButton buttonWithTitle:buttons[i][0] target:self action:NSSelectorFromString(buttons[i][1])];b.frame=NSMakeRect(17+(i%3)*207,247-(i/3)*41,204,32);[self.window.contentView addSubview:b];}
- self.sso=[NSButton checkboxWithTitle:@"兼容新版系统密码界面（仅本人 Mac 登录密码）" target:self action:@selector(ssoChanged:)];self.sso.frame=NSMakeRect(22,171,596,25);self.sso.state=[NSUserDefaults.standardUserDefaults boolForKey:@"AllowPlatformSSO"]?NSControlStateValueOn:NSControlStateValueOff;[self.window.contentView addSubview:self.sso];
- self.status=[NSTextField wrappingLabelWithString:@"先授权辅助功能，再启用已保存密码。\n密码支持 1–64 个英文、数字及英文半角符号。"];
- if([NSUserDefaults.standardUserDefaults boolForKey:@"Enabled"])self.status.stringValue=@"已启用；密码仅在本机使用。错误时只尝试一次。";
- self.status.frame=NSMakeRect(22,62,596,100);[self.window.contentView addSubview:self.status];NSButton*b=[NSButton buttonWithTitle:@"完成，在后台运行" target:self action:@selector(hide:)];b.frame=NSMakeRect(382,18,233,32);[self.window.contentView addSubview:b];[self.window center];
+- (void)buildMenu{
+ self.item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+ NSMenu*m=[NSMenu new];m.autoenablesItems=NO;
+ self.summaryItem=[m addItemWithTitle:@"" action:NULL keyEquivalent:@""];self.summaryItem.enabled=NO;
+ [m addItem:NSMenuItem.separatorItem];
+ self.pauseItem=[m addItemWithTitle:@"暂停并取消本次解锁" action:@selector(pause:) keyEquivalent:@""];self.pauseItem.target=self;self.pauseItem.image=SetupSymbol(@"pause.circle",nil);
+ NSMenuItem*settings=[m addItemWithTitle:@"设置…" action:@selector(show:) keyEquivalent:@","];settings.target=self;settings.image=SetupSymbol(@"gearshape",nil);
+ [m addItem:NSMenuItem.separatorItem];
+ NSMenuItem*quit=[m addItemWithTitle:@"停用自动解锁并退出" action:@selector(quit:) keyEquivalent:@"q"];quit.target=self;
+ self.item.menu=m;
 }
-- (void)show:(id)x{[NSApp activateIgnoringOtherApps:YES];[self.window makeKeyAndOrderFront:nil];}
+- (void)build{
+ NSButton*access=[NSButton buttonWithTitle:@"授权…" target:self action:@selector(permission:)];
+ self.accessRow=[SetupRow rowWithTitle:@"辅助功能权限" accessory:access];
+ NSButton*folder=[NSButton buttonWithTitle:@"选择文件夹…" target:self action:@selector(connect:)];
+ self.folderRow=[SetupRow rowWithTitle:@"iCloud 文件夹" accessory:folder];
+ self.removeButton=[NSButton buttonWithTitle:@"删除密码…" target:self action:@selector(confirmRemove:)];
+ self.passwordRow=[SetupRow rowWithTitle:@"Mac 登录密码" accessory:self.removeButton];
+ self.toggleButton=[NSButton buttonWithTitle:@"启用" target:self action:@selector(toggle:)];
+ self.enabledRow=[SetupRow rowWithTitle:@"自动解锁" accessory:self.toggleButton];
+
+ self.password=[[NSSecureTextField alloc]initWithFrame:NSZeroRect];self.password.placeholderString=@"Mac 登录密码";self.password.accessibilityLabel=@"Mac 登录密码";
+ self.confirm=[[NSSecureTextField alloc]initWithFrame:NSZeroRect];self.confirm.placeholderString=@"再输入一次";self.confirm.accessibilityLabel=@"再次输入 Mac 登录密码";
+ NSButton*save=[NSButton buttonWithTitle:@"保存并启用" target:self action:@selector(save:)];
+ NSStackView*entry=[NSStackView stackViewWithViews:@[self.password,self.confirm,save]];
+ entry.distribution=NSStackViewDistributionFill;entry.edgeInsets=NSEdgeInsetsMake(10,48,12,14);
+ [self.password.widthAnchor constraintEqualToAnchor:self.confirm.widthAnchor].active=YES;
+
+ self.sso=[NSButton checkboxWithTitle:@"兼容新版系统密码界面（仅限本人的 Mac 登录密码）" target:self action:@selector(ssoChanged:)];
+ self.sso.state=[NSUserDefaults.standardUserDefaults boolForKey:@"AllowPlatformSSO"]?NSControlStateValueOn:NSControlStateValueOff;
+ self.status=[NSTextField wrappingLabelWithString:@"密码支持 1–64 个英文、数字及英文半角符号。"];
+ self.status.textColor=NSColor.secondaryLabelColor;
+ NSButton*check=[NSButton buttonWithTitle:@"检查状态" target:self action:@selector(check:)];check.toolTip=@"只读取状态，不读取也不输入密码";
+ NSButton*done=[NSButton buttonWithTitle:@"完成" target:self action:@selector(hide:)];
+ self.window=SetupWindow(@"Mac 唤醒并解锁",560,@[
+  SetupHeading(@"lock.open.fill",@"唤醒后在本机解锁",@"ESP32 只负责蓝牙唤醒。密码只保存在这台 Mac 的钥匙串，确认处于锁屏后才输入。"),
+  SetupGroup(@[self.accessRow,self.folderRow,self.passwordRow,entry,self.enabledRow]),
+  self.sso,self.status,SetupFooter(@[check],done)]);
+}
+/// Redraws every row, the menu and the menu bar icon from the current state. Reads no password.
+- (void)refresh{
+ NSUserDefaults*u=NSUserDefaults.standardUserDefaults;
+ BOOL access=AXIsProcessTrusted()&&CGPreflightPostEventAccess(),folder=self.cloud&&self.requestToken.length>=32,saved=[u boolForKey:@"KeychainReady"],enabled=[u boolForKey:@"Enabled"];
+ [self.accessRow show:access?SetupReady:SetupNeedsAttention detail:access?@"已授权":@"在系统设置中允许“Mac Wake Unlock”，才能在锁屏界面输入密码。"];
+ [self.folderRow show:folder?SetupReady:SetupNeedsAttention detail:folder?@"已连接":self.cloud?@"缺少请求令牌。请用 install.py --config 重新安装。":@"请选择 iCloud 云盘 → Shortcuts → MacSleepControl。"];
+ [self.passwordRow show:saved?SetupReady:SetupNeedsAttention detail:saved?@"已保存在本机钥匙串。需要更换时在下方重新填写。":@"没有可用的密码。以前保存过可直接点“启用”并允许钥匙串访问，否则在下方填写两遍。"];
+ BOOL working=enabled&&access&&folder&&saved;
+ [self.enabledRow show:working?SetupReady:enabled?SetupNeedsAttention:SetupWaiting detail:working?@"等待手机的一次性请求。出错时只尝试一次。":enabled?@"已启用，但上面还有未完成的项目，暂时不能解锁。":@"已停用，不会输入密码。"];
+ self.toggleButton.title=enabled?@"暂停":@"启用";self.toggleButton.enabled=enabled||(access&&folder);
+ self.pauseItem.enabled=enabled;
+ NSString*text=working?@"自动解锁已启用":enabled?@"需要完成设置":@"自动解锁已停用";
+ self.summaryItem.title=text;
+ NSImage*image=SetupSymbol(working?@"lock.open":enabled?@"exclamationmark.triangle":@"lock.slash",text);image.template=YES;
+ self.item.button.image=image;self.item.button.toolTip=[@"Mac 唤醒并解锁：" stringByAppendingString:text];
+}
+- (void)toggle:(id)x{if([NSUserDefaults.standardUserDefaults boolForKey:@"Enabled"])[self pause:nil];else [self enable:nil];}
+- (void)confirmRemove:(id)x{
+ NSAlert*a=[NSAlert new];a.alertStyle=NSAlertStyleWarning;a.messageText=@"删除保存在本机的密码？";a.informativeText=@"自动解锁会同时停用。以后要使用时需要重新填写密码。";
+ NSButton*remove=[a addButtonWithTitle:@"删除"];remove.hasDestructiveAction=YES;remove.keyEquivalent=@"";
+ NSButton*cancel=[a addButtonWithTitle:@"取消"];cancel.keyEquivalent=@"\r";
+ [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r){if(r==NSAlertFirstButtonReturn){[self remove:nil];[self refresh];}}];
+}
+- (void)show:(id)x{[self refresh];[NSApp activateIgnoringOtherApps:YES];[self.window makeKeyAndOrderFront:nil];}
 - (void)hide:(id)x{[self.window orderOut:nil];}
 - (void)pause:(id)x{self.cancelled=YES;[NSUserDefaults.standardUserDefaults setBool:NO forKey:@"Enabled"];self.status.stringValue=@"已暂停；不会继续输入密码。";Trace(@"paused");}
 - (void)quit:(id)x{[self pause:nil];[NSApp terminate:nil];}
 - (void)willSleep:(NSNotification*)n{self.sleeping=YES;self.cancelled=YES;Trace(@"system_will_sleep_attempt_cancelled");}
 - (void)didWake:(NSNotification*)n{self.sleeping=NO;Trace(@"system_did_wake");}
 - (void)ssoChanged:(id)x{[NSUserDefaults.standardUserDefaults setBool:self.sso.state==NSControlStateValueOn forKey:@"AllowPlatformSSO"];self.cancelled=YES;}
-- (void)permission:(id)x{AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge id)kAXTrustedCheckOptionPrompt:@YES});CGRequestPostEventAccess();self.status.stringValue=@"请在系统设置中允许“Mac 唤醒并解锁”的辅助功能权限，然后点击“启用已保存密码”。";}
+- (void)permission:(id)x{AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge id)kAXTrustedCheckOptionPrompt:@YES});CGRequestPostEventAccess();self.status.stringValue=@"请在系统设置中允许“Mac 唤醒并解锁”的辅助功能权限，然后回到这里点击“启用”。";}
 - (void)enable:(id)x{
  if(!AXIsProcessTrusted()||!CGPreflightPostEventAccess()){self.status.stringValue=@"尚未取得辅助功能／输入控制权限。请先在系统设置授权这个助手。";return;}
  if(!self.cloud||self.requestToken.length<32){self.status.stringValue=@"请先连接专用 iCloud 文件夹。";return;}
- NSData*stored=Password(YES);BOOL ready=stored.length>0;stored=nil;[NSUserDefaults.standardUserDefaults setBool:ready forKey:@"KeychainReady"];if(!ready){self.status.stringValue=@"新版暂时无法读取本机钥匙串密码，请在上方本地填写两遍并保存。";return;}
+ NSData*stored=Password(YES);BOOL ready=stored.length>0;stored=nil;[NSUserDefaults.standardUserDefaults setBool:ready forKey:@"KeychainReady"];if(!ready){self.status.stringValue=@"新版暂时无法读取本机钥匙串密码，请在上方填写两遍并保存。";return;}
  [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"Enabled"];self.status.stringValue=@"已启用。密码仅在本机使用，等待手机的一次性请求。\n请在电脑旁完成真实锁屏和睡眠唤醒测试。";Trace(@"enabled");
 }
 - (void)remove:(id)x{[self pause:nil];SecItemDelete((__bridge CFDictionaryRef)KC());self.password.stringValue=@"";self.confirm.stringValue=@"";[NSUserDefaults.standardUserDefaults setBool:NO forKey:@"KeychainReady"];self.status.stringValue=@"已删除本机保存的密码并停用。";}
 - (void)save:(id)x{NSString*p=self.password.stringValue;if(!ValidPassword(p)||![p isEqualToString:self.confirm.stringValue]){self.status.stringValue=@"请填写两次一致的密码，支持 1–64 个英文、数字及英文半角符号。";return;}OSStatus rc=SavePassword([p dataUsingEncoding:NSUTF8StringEncoding]);self.password.stringValue=@"";self.confirm.stringValue=@"";if(rc!=errSecSuccess){self.status.stringValue=@"本机钥匙串保存失败，未启用。";return;}[NSUserDefaults.standardUserDefaults setBool:YES forKey:@"KeychainReady"];[self enable:nil];}
-- (void)connect:(id)x{NSOpenPanel*p=NSOpenPanel.openPanel;p.canChooseDirectories=YES;p.canChooseFiles=NO;p.allowsMultipleSelection=NO;p.directoryURL=[NSURL fileURLWithPath:[self cloudPath]];p.message=@"请选择 iCloud 云盘 → Shortcuts → MacSleepControl。";if([p runModal]!=NSModalResponseOK)return;if(![p.URL.path isEqualToString:[self cloudPath]]){self.status.stringValue=@"请选择 MacSleepControl 专用文件夹。";return;}NSData*b=[p.URL bookmarkDataWithOptions:NSURLBookmarkCreationWithSecurityScope includingResourceValuesForKeys:nil relativeToURL:nil error:nil];if(!b)return;[NSUserDefaults.standardUserDefaults setObject:b forKey:@"CloudBookmark"];if(self.scoped)[self.cloud stopAccessingSecurityScopedResource];self.cloud=p.URL;self.scoped=[self.cloud startAccessingSecurityScopedResource];self.status.stringValue=@"文件夹已连接。可以启用已保存密码。";}
+- (void)connect:(id)x{NSOpenPanel*p=NSOpenPanel.openPanel;p.canChooseDirectories=YES;p.canChooseFiles=NO;p.allowsMultipleSelection=NO;p.directoryURL=[NSURL fileURLWithPath:[self cloudPath]];p.message=@"请选择 iCloud 云盘 → Shortcuts → MacSleepControl。";if([p runModal]!=NSModalResponseOK)return;if(![p.URL.path isEqualToString:[self cloudPath]]){self.status.stringValue=@"请选择 MacSleepControl 专用文件夹。";return;}NSData*b=[p.URL bookmarkDataWithOptions:NSURLBookmarkCreationWithSecurityScope includingResourceValuesForKeys:nil relativeToURL:nil error:nil];if(!b)return;[NSUserDefaults.standardUserDefaults setObject:b forKey:@"CloudBookmark"];if(self.scoped)[self.cloud stopAccessingSecurityScopedResource];self.cloud=p.URL;self.scoped=[self.cloud startAccessingSecurityScopedResource];self.status.stringValue=@"文件夹已连接。已有密码时可直接启用。";[self refresh];}
 - (void)check:(id)x{NSMutableDictionary*d=[LULocalDiagnostic(YES)mutableCopy];d[@"timestamp"]=Now();d[@"mode"]=@"read_only_no_credentials_no_input";WriteJSON(@"local-diagnostic.json",d);self.status.stringValue=[NSString stringWithFormat:@"辅助功能：%@；输入权限：%@；保存的密码记录：%@。\n已记录本次状态，没有读取或输入密码。",AXIsProcessTrusted()?@"已授权":@"未授权",CGPreflightPostEventAccess()?@"已授权":@"未授权",PasswordPresent()?@"存在":@"未找到"];}
 - (BOOL)allowed{return !self.cancelled&&!self.sleeping&&[NSUserDefaults.standardUserDefaults boolForKey:@"Enabled"]&&NSProcessInfo.processInfo.systemUptime<self.deadline&&self.issued&&-self.issued.timeIntervalSinceNow<=90;}
 - (void)receipt:(NSString*)ident message:(NSString*)message{NSString*s=[NSString stringWithFormat:@"请求码：%@\n%@\n时间：%@",ident,message,Now()];[s writeToURL:[self.cloud URLByAppendingPathComponent:@"unlock-result.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];dispatch_async(dispatch_get_main_queue(),^{self.status.stringValue=message;});}

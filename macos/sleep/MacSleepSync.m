@@ -3,29 +3,29 @@
 #import <fcntl.h>
 #import <unistd.h>
 
-@interface SleepSyncDelegate : NSObject <NSApplicationDelegate>
+#import "../common/SetupWindow.h"
+
+@interface SleepSyncDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property NSWindow *window;
-@property NSTextField *detail;
+@property SetupRow *folderRow;
+@property SetupRow *receiverRow;
+@property SetupRow *onlineRow;
+@property NSMenuItem *summaryItem;
+@property NSMenuItem *idleItem;
 @property NSStatusItem *item;
 @property NSURL *cloud;
 @property BOOL scoped;
 @property NSTimer *timer;
+@property NSInteger idleMinutes;  // The last setting confirmed by the receiver, or 0.
+@property NSInteger pendingMinutes;  // Chosen in the menu and not answered yet, or 0.
+@property NSDate *pendingSince;
+@property NSString *receipt;  // The receiver's latest answer.
 @end
 @implementation SleepSyncDelegate
 - (NSString *)cloudPath { return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Mobile Documents/iCloud~is~workflow~my~workflows/Documents/MacSleepControl"]; }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    self.item=[[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    self.item.button.title=@"☾";
-    self.item.button.toolTip=@"Mac 睡眠同步";
-    NSMenu *menu=[NSMenu new];
-    [menu addItemWithTitle:@"Mac 睡眠同步" action:NULL keyEquivalent:@""];
-    [menu addItem:NSMenuItem.separatorItem];
-    NSMenuItem *settings=[menu addItemWithTitle:@"查看状态 / 连接文件夹…" action:@selector(showSettings:) keyEquivalent:@""]; settings.target=self;
-    NSMenuItem *now=[menu addItemWithTitle:@"立即同步" action:@selector(syncNow:) keyEquivalent:@""]; now.target=self;
-    [menu addItem:NSMenuItem.separatorItem];
-    NSMenuItem *quit=[menu addItemWithTitle:@"退出同步" action:@selector(quitApp:) keyEquivalent:@""]; quit.target=self;
-    self.item.menu=menu;
+    [self buildMenu];
     [self buildWindow];
     NSData *data=[[NSUserDefaults standardUserDefaults] dataForKey:@"DedicatedSyncFolderBookmark"];
     if(data){
@@ -39,20 +39,66 @@
     } else { [self showSettings:nil]; }
     self.timer=[NSTimer scheduledTimerWithTimeInterval:5 target:self selector:@selector(syncNow:) userInfo:nil repeats:YES];
     self.timer.tolerance=1;
+    // Answer a waiting online query right after the Mac wakes instead of at the next tick.
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(syncNow:) name:NSWorkspaceDidWakeNotification object:nil];
+}
+- (void)buildMenu {
+    self.item=[[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
+    NSMenu *menu=[NSMenu new];menu.autoenablesItems=NO;
+    self.summaryItem=[menu addItemWithTitle:@"" action:NULL keyEquivalent:@""];self.summaryItem.enabled=NO;
+    [menu addItem:NSMenuItem.separatorItem];
+    self.idleItem=[menu addItemWithTitle:@"闲置多久后睡眠" action:NULL keyEquivalent:@""];
+    self.idleItem.image=SetupSymbol(@"timer",nil);
+    NSMenu *idle=[NSMenu new];idle.autoenablesItems=NO;
+    for(NSNumber *minutes in @[@20,@30,@50,@60,@120,@180,@240,@300]){
+        NSInteger value=minutes.integerValue;
+        NSString *title=value<120?[NSString stringWithFormat:@"%ld 分钟",(long)value]:[NSString stringWithFormat:@"%ld 小时",(long)value/60];
+        NSMenuItem *choice=[idle addItemWithTitle:title action:@selector(chooseIdle:) keyEquivalent:@""];
+        choice.target=self;choice.tag=value;
+    }
+    self.idleItem.submenu=idle;
+    NSMenuItem *now=[menu addItemWithTitle:@"立即同步" action:@selector(syncNow:) keyEquivalent:@"r"];now.target=self;
+    now.image=SetupSymbol(@"arrow.clockwise",nil);
+    NSMenuItem *settings=[menu addItemWithTitle:@"设置…" action:@selector(showSettings:) keyEquivalent:@","];settings.target=self;
+    settings.image=SetupSymbol(@"gearshape",nil);
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *quit=[menu addItemWithTitle:@"退出 Mac 睡眠同步" action:@selector(quitApp:) keyEquivalent:@"q"];quit.target=self;
+    self.item.menu=menu;
+    [self summarize:@"尚未连接 iCloud 文件夹" symbol:@"moon.zzz"];
+}
+/// Menu bar icon, tooltip and the first menu line always say the same thing.
+- (void)summarize:(NSString *)text symbol:(NSString *)symbol {
+    self.summaryItem.title=text;
+    NSImage *image=SetupSymbol(symbol,text);image.template=YES;
+    self.item.button.image=image;
+    self.item.button.toolTip=[@"Mac 睡眠同步：" stringByAppendingString:text];
+    self.idleItem.enabled=self.cloud!=nil;
+    for(NSMenuItem *choice in self.idleItem.submenu.itemArray)
+        choice.state=choice.tag==self.idleMinutes?NSControlStateValueOn:NSControlStateValueOff;
 }
 - (void)buildWindow {
-    self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,540,285) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
-    self.window.title=@"Mac 睡眠同步";self.window.releasedWhenClosed=NO;
-    NSTextField *title=[NSTextField labelWithString:@"连接手机上的睡眠快捷指令"];
-    title.font=[NSFont boldSystemFontOfSize:21]; title.frame=NSMakeRect(24,225,490,32);
-    NSTextField *info=[NSTextField wrappingLabelWithString:@"支持 20/30/50/60 分钟、2/3/4/5 小时及远程睡眠、在线查询。\n请选择 iCloud 云盘 → Shortcuts → MacSleepControl。\n此应用只需要这个专用文件夹，不需要完全磁盘访问权限。"];
-    info.frame=NSMakeRect(24,130,490,82);
-    self.detail=[NSTextField wrappingLabelWithString:@"尚未连接。点击下方按钮选择同步文件夹。"];
-    self.detail.frame=NSMakeRect(24,65,490,58);
-    NSButton *connect=[NSButton buttonWithTitle:@"连接专用 iCloud 文件夹…" target:self action:@selector(connect:)];connect.frame=NSMakeRect(24,20,245,32);
-    NSButton *hide=[NSButton buttonWithTitle:@"完成并在后台运行" target:self action:@selector(hideWindow:)];hide.frame=NSMakeRect(290,20,225,32);
-    for(NSView *v in @[title,info,self.detail,connect,hide])[self.window.contentView addSubview:v];
-    [self.window center];
+    NSButton *connect=[NSButton buttonWithTitle:@"选择文件夹…" target:self action:@selector(connect:)];
+    self.folderRow=[SetupRow rowWithTitle:@"iCloud 文件夹" accessory:connect];
+    [self.folderRow show:SetupNeedsAttention detail:@"请选择 iCloud 云盘 → Shortcuts → MacSleepControl。只需要这一个文件夹，不需要完全磁盘访问权限。"];
+    self.receiverRow=[SetupRow rowWithTitle:@"睡眠设置接收器" accessory:nil];
+    [self.receiverRow show:SetupWaiting detail:@"连接文件夹后显示最近一次执行结果。"];
+    self.onlineRow=[SetupRow rowWithTitle:@"在线查询" accessory:nil];
+    [self.onlineRow show:SetupWaiting detail:@"尚未收到手机的查询。"];
+    NSButton *done=[NSButton buttonWithTitle:@"完成" target:self action:@selector(hideWindow:)];
+    self.window=SetupWindow(@"Mac 睡眠同步",500,@[
+        SetupHeading(@"moon.zzz.fill",@"用手机控制 Mac 睡眠",@"接收快捷指令发来的睡眠、闲置时间和在线查询请求。关闭窗口后继续在菜单栏运行。"),
+        SetupGroup(@[self.folderRow,self.receiverRow,self.onlineRow]),
+        SetupFooter(@[],done),
+    ]);
+}
+/// Same request the iPhone Shortcut writes, so the receiver applies its usual checks.
+- (void)chooseIdle:(NSMenuItem *)choice {
+    if(!self.cloud)return;
+    NSString *request=[NSString stringWithFormat:@"%ld|%09u",(long)choice.tag,arc4random_uniform(1000000000)];
+    NSError *error=nil;
+    if(![self replace:[request dataUsingEncoding:NSUTF8StringEncoding] at:[self.cloud URLByAppendingPathComponent:@"request.txt"] error:&error]){[self showError:error];return;}
+    self.pendingMinutes=choice.tag;self.pendingSince=NSDate.date;
+    [self syncNow:nil];
 }
 - (void)showSettings:(id)sender { [NSApp activateIgnoringOtherApps:YES];[self.window makeKeyAndOrderFront:nil]; }
 - (void)hideWindow:(id)sender { [self.window orderOut:nil]; }
@@ -69,9 +115,9 @@
     p.directoryURL=[NSURL fileURLWithPath:self.cloudPath isDirectory:YES];
     if([p runModal]!=NSModalResponseOK)return;
     NSURL *url=p.URL;
-    if(![url.URLByStandardizingPath.path isEqualToString:self.cloudPath]){self.detail.stringValue=@"请选择 iCloud 云盘 / Shortcuts / MacSleepControl 文件夹。";return;}
+    if(![url.URLByStandardizingPath.path isEqualToString:self.cloudPath]){[self.folderRow show:SetupNeedsAttention detail:@"选择的不是专用文件夹。请选择 iCloud 云盘 → Shortcuts → MacSleepControl。"];return;}
     NSError *error=nil;
-    if(![self saveBookmark:url error:&error]){self.detail.stringValue=[@"连接失败：" stringByAppendingString:error.localizedDescription];return;}
+    if(![self saveBookmark:url error:&error]){[self.folderRow show:SetupNeedsAttention detail:[@"连接失败：" stringByAppendingString:error.localizedDescription?:@"无法保存访问权限。"]];return;}
     if(self.scoped)[self.cloud stopAccessingSecurityScopedResource];
     self.cloud=url;self.scoped=[url startAccessingSecurityScopedResource];[self syncNow:nil];
 }
@@ -109,8 +155,11 @@
         NSString *previous=[[NSUserDefaults standardUserDefaults] stringForKey:@"LastOnlineChallenge"];
         if(age>=-30 && age<=120 && ![previous isEqualToString:pingText]){
             NSString *answer=[NSString stringWithFormat:@"Mac 已回应本次查询。\n请求码：%@\n回应时间：%@\n这表示回应时 Mac 接收程序正在运行；不保证屏幕已亮或远程桌面可用。",parts[0],[[NSISO8601DateFormatter new] stringFromDate:NSDate.date]];
-            if([self replace:[answer dataUsingEncoding:NSUTF8StringEncoding] at:[self.cloud URLByAppendingPathComponent:@"online.txt"] error:&error])
+            if([self replace:[answer dataUsingEncoding:NSUTF8StringEncoding] at:[self.cloud URLByAppendingPathComponent:@"online.txt"] error:&error]){
                 [[NSUserDefaults standardUserDefaults] setObject:pingText forKey:@"LastOnlineChallenge"];
+                NSString *when=[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
+                [self.onlineRow show:SetupReady detail:[@"最近回应手机查询：" stringByAppendingString:when]];
+            }
         }
     }
     NSURL *request=[self.cloud URLByAppendingPathComponent:@"request.txt"];
@@ -128,14 +177,34 @@
         NSData *data=[self readSmall:status limit:4096 error:&error];
         if(!data || ![self replace:data at:[self.cloud URLByAppendingPathComponent:@"status.txt"] error:&error]){[self showError:error];return;}
         NSString *text=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        NSString *first=[[text componentsSeparatedByString:@"\n"] firstObject]?:@"回执已同步。";
-        self.detail.stringValue=[NSString stringWithFormat:@"已连接，每 5 秒同步一次。\n%@\n最近检查：%@",first,[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle]];
-    } else self.detail.stringValue=@"已连接。等待第一条执行回执，每 5 秒同步一次。";
-    self.item.button.toolTip=@"Mac 睡眠同步：已连接";
+        // Any new answer settles the request, including a failure or a value sent from the phone.
+        if(![text isEqualToString:self.receipt?:@""])self.pendingMinutes=0;
+        self.receipt=text;
+        [self showReceipt:[text componentsSeparatedByString:@"\n"]];
+    } else [self.receiverRow show:SetupWaiting detail:@"还没有执行回执。如果已经发送过请求，请按教程安装系统接收器。"];
+    NSString *checked=[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle];
+    [self.folderRow show:SetupReady detail:[NSString stringWithFormat:@"已连接，每 5 秒同步一次。最近检查：%@",checked]];
+    if(self.pendingMinutes && -self.pendingSince.timeIntervalSinceNow>90){
+        [self.receiverRow show:SetupNeedsAttention detail:[NSString stringWithFormat:@"闲置 %ld 分钟的请求没有收到回应。请按教程检查系统接收器是否已安装。",(long)self.pendingMinutes]];
+        [self summarize:@"睡眠接收器没有回应" symbol:@"exclamationmark.triangle"];
+        return;
+    }
+    NSString *summary=self.pendingMinutes?[NSString stringWithFormat:@"已提交闲置 %ld 分钟，约 30 秒内生效",(long)self.pendingMinutes]:self.idleMinutes?[NSString stringWithFormat:@"已连接 · 闲置 %ld 分钟后睡眠",(long)self.idleMinutes]:@"已连接";
+    [self summarize:summary symbol:@"moon.zzz"];
+}
+- (void)showReceipt:(NSArray<NSString *> *)lines {
+    NSString *result=lines.firstObject.length?lines.firstObject:@"回执已同步。";
+    NSRegularExpression *pattern=[NSRegularExpression regularExpressionWithPattern:@"闲置 ([0-9]+) 分钟后自动睡眠" options:0 error:nil];
+    NSTextCheckingResult *match=[pattern firstMatchInString:result options:0 range:NSMakeRange(0,result.length)];
+    if(match)self.idleMinutes=[result substringWithRange:[match rangeAtIndex:1]].integerValue;
+    NSString *when=@"";
+    for(NSString *line in lines)if([line hasPrefix:@"执行时间："])when=[@"\n" stringByAppendingString:line];
+    BOOL failed=[result containsString:@"失败"]||[result containsString:@"过期"];
+    [self.receiverRow show:failed?SetupNeedsAttention:SetupReady detail:[result stringByAppendingString:when]];
 }
 - (void)showError:(NSError *)error {
-    self.detail.stringValue=[NSString stringWithFormat:@"同步失败：%@\n请重新连接专用文件夹。",error.localizedDescription?:@"无法读取文件。"];
-    self.item.button.toolTip=@"Mac 睡眠同步：需要检查权限";
+    [self.folderRow show:SetupNeedsAttention detail:[NSString stringWithFormat:@"同步失败：%@ 请重新选择文件夹。",error.localizedDescription?:@"无法读取文件。"]];
+    [self summarize:@"同步失败，请打开设置检查" symbol:@"exclamationmark.triangle"];
 }
 - (void)applicationWillTerminate:(NSNotification *)note { if(self.scoped)[self.cloud stopAccessingSecurityScopedResource]; }
 @end

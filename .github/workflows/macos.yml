@@ -1,0 +1,18 @@
+name: macOS helpers
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: zsh macos/sleep/build.sh
+      - run: bash macos/unlock/build.sh
+      - run: bash tests/test_unlock.sh
+      - run: python3 -m unittest discover -s tests -p 'shortcuts*_test.py' -v
+      - run: perl -c macos/sleep/apply.pl

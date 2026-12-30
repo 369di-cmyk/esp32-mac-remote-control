@@ -13,7 +13,7 @@ Path(sys.argv[1]).write_bytes(plistlib.dumps({
     'CFBundleIdentifier': 'io.github.esp32macremote.sleep-sync',
     'CFBundleName': 'Mac Sleep Sync', 'CFBundleDisplayName': 'Mac Sleep Sync',
     'CFBundleExecutable': 'MacSleepSync', 'CFBundlePackageType': 'APPL',
-    'CFBundleShortVersionString': '1.0.0', 'CFBundleVersion': '1',
+    'CFBundleShortVersionString': '2.0.0', 'CFBundleVersion': '2',
     'LSMinimumSystemVersion': '13.0', 'LSUIElement': True,
     'NSHighResolutionCapable': True,
 }))

@@ -16,6 +16,17 @@ While you are out enjoying your day, use an iPhone Shortcut to wake the Mac mini
 
 Pair remote Codex in advance, keep the desktop app signed in, and keep the Mac awake and online while it works. Availability depends on your account, app version, and workspace settings. This project supplies wake and local-control components; email access and file permissions are configured separately. See [Codex on mobile](https://learn.chatgpt.com/docs/mobile) and [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
 
+## 新版本 / What's new
+
+**Mac 睡眠同步 2.0 与 Mac 唤醒并解锁 3.0 / Mac Sleep Sync 2.0 and Mac Wake Unlock 3.0**
+
+- 设置窗口按 Apple 的 macOS 设计规范重做：每一步是否完成一目了然，授权后自动更新；菜单栏图标直接显示当前状态。 / Setup windows follow Apple's macOS design guidelines: each step shows whether it is done and updates by itself, and the menu bar icon shows the current state.
+- 可以在 Mac 菜单栏直接设置闲置睡眠时间；接收器没有回应时会提示。 / Set the idle-sleep time from the Mac menu bar, with a notice when the receiver does not answer.
+- Mac 唤醒后立即回应手机的在线查询。 / The Mac answers a waiting online check as soon as it wakes.
+- 删除已保存的密码前先确认；更新睡眠同步应用可用 `install.py --replace`。 / Deleting the saved password asks first; update the sleep app with `install.py --replace`.
+
+更新解锁助手后，macOS 可能要求重新授予辅助功能和钥匙串访问，请在电脑旁完成。 / After updating the unlock helper, macOS may ask for Accessibility and Keychain access again; do this at the computer.
+
 ## 功能 / Features
 
 ![Five Shortcuts / 五个快捷指令功能示意](docs/images/shortcut-guide.svg)

@@ -14,8 +14,8 @@ with open(sys.argv[1], 'wb') as f:
     plistlib.dump(dict(CFBundleExecutable='MacWakeUnlock',
         CFBundleIdentifier='io.github.esp32macremote.unlock',
         CFBundleName='Mac Wake Unlock', CFBundleDisplayName='Mac Wake Unlock',
-        CFBundlePackageType='APPL', CFBundleShortVersionString='2.1.0',
-        CFBundleVersion='1', LSUIElement=True, NSHighResolutionCapable=True,
+        CFBundlePackageType='APPL', CFBundleShortVersionString='3.0.0',
+        CFBundleVersion='2', LSUIElement=True, NSHighResolutionCapable=True,
         LSMinimumSystemVersion='13.0'), f)
 PY
 # Optional stable local signing identity; never ship a signing key.
