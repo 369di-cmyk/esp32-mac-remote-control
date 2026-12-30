@@ -24,6 +24,7 @@ Pair remote Codex in advance, keep the desktop app signed in, and keep the Mac a
 - 可以在 Mac 菜单栏直接设置闲置睡眠时间；接收器没有回应时会提示。 / Set the idle-sleep time from the Mac menu bar, with a notice when the receiver does not answer.
 - Mac 唤醒后立即回应手机的在线查询。 / The Mac answers a waiting online check as soon as it wakes.
 - 删除已保存的密码前先确认；更新睡眠同步应用可用 `install.py --replace`。 / Deleting the saved password asks first; update the sleep app with `install.py --replace`.
+- 从菜单退出睡眠同步后，它会保持关闭，不再几秒后自动重开；意外崩溃时仍会重启。 / The sleep app now stays closed after you quit it from the menu, and still restarts after a crash.
 
 更新解锁助手后，macOS 可能要求重新授予辅助功能和钥匙串访问，请在电脑旁完成。 / After updating the unlock helper, macOS may ask for Accessibility and Keychain access again; do this at the computer.
 

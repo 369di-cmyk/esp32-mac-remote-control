@@ -40,9 +40,9 @@ sudo "$(command -v python3)" macos/sleep/install.py --system "$USER"
 python3 macos/sleep/install.py
 ```
 
-管理员步骤安装一个受限的系统接收器，只允许指定本地账户请求白名单中的睡眠时间或立即睡眠。普通用户步骤安装 `~/Applications/Mac Sleep Sync.app` 并加入登录启动。首次弹窗中，选择 **iCloud Drive → Shortcuts → MacSleepControl** 专用文件夹。无需完全磁盘访问权限。更新已安装的应用时，重新构建后运行 `python3 macos/sleep/install.py --replace`。菜单栏的月亮图标里也可以直接选择“闲置多久后睡眠”，与手机快捷指令走同一套校验。
+管理员步骤安装一个受限的系统接收器，只允许指定本地账户请求白名单中的睡眠时间或立即睡眠。普通用户步骤安装 `~/Applications/Mac Sleep Sync.app` 并加入登录启动。首次弹窗中，选择 **iCloud Drive → Shortcuts → MacSleepControl** 专用文件夹。无需完全磁盘访问权限。更新已安装的应用时，重新构建后运行 `python3 macos/sleep/install.py --replace`。菜单栏的月亮图标里也可以直接选择“闲置多久后睡眠”，与手机快捷指令走同一套校验。从菜单选择退出后，应用会保持关闭，下次登录时再自动打开；意外崩溃时仍会自动重启。
 
-The administrator step installs a restricted system receiver. It accepts only the selected local account's requests for the allowed sleep durations or immediate sleep. The normal-user step installs `~/Applications/Mac Sleep Sync.app` and its login agent. In its first-run window, select the dedicated **iCloud Drive → Shortcuts → MacSleepControl** folder. Full Disk Access is not required. To update an installed app, rebuild it and run `python3 macos/sleep/install.py --replace`. The moon icon in the menu bar can also set the idle-sleep time directly; it uses the same checked request as the iPhone Shortcut.
+The administrator step installs a restricted system receiver. It accepts only the selected local account's requests for the allowed sleep durations or immediate sleep. The normal-user step installs `~/Applications/Mac Sleep Sync.app` and its login agent. In its first-run window, select the dedicated **iCloud Drive → Shortcuts → MacSleepControl** folder. Full Disk Access is not required. To update an installed app, rebuild it and run `python3 macos/sleep/install.py --replace`. The moon icon in the menu bar can also set the idle-sleep time directly; it uses the same checked request as the iPhone Shortcut. After you quit from the menu, the app stays closed until your next login; it still restarts after a crash.
 
 系统接收器每 30 秒检查一次本地请求；菜单栏应用每 5 秒同步一次 iCloud 文件。iCloud 另有同步延迟。接收器必须在 Mac 已开机且用户已登录后运行，不能靠 iCloud 唤醒睡眠中的 Mac。
 
